@@ -1,0 +1,265 @@
+# The ablation grid. Every row becomes artifacts/runs/{name}_{hash}/, so no ablation can
+# overwrite another.
+#
+#     cmr run  --config full
+#     cmr run  --config no_rag
+#     cmr eval --config full
+#
+# Each row maps onto a hypothesis:
+#   H1  grounding helps ............... full  vs  no_rag
+#   H2  boundary-aware recomputation ... full  vs  no_feedback   (LVEF in [35,55] only)
+#   H3  decomposition exposes failure .. full  vs  no_gate       (corrupted / hard cases)
+
+# the system
+full:
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:14b
+  gate: true
+  feedback: true
+
+# H1: does guideline grounding help?
+no_rag:                      # measurements -> LLM, ungrounded. The H1 ablation.
+  retriever: none
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:14b
+  gate: true
+  feedback: true
+
+# retrieval ablations (CardAIc showed hybrid > either half alone)
+dense_only:
+  retriever: dense
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:14b
+  gate: true
+  feedback: true
+
+bm25_only:
+  retriever: bm25
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:14b
+  gate: true
+  feedback: true
+
+# embedder ablation
+biobert:                     # BioBERT is a masked LM; MedCPT is trained for retrieval
+  retriever: hybrid
+  embedder: biobert
+  provider: ollama
+  llm: qwen2.5:14b
+  gate: true
+  feedback: true
+
+# H3: does the gate expose failure a monolith would hide?
+# xai.save_overlays is off in both H2/H3 rows: xai.py writes its maps per subject
+# (artifacts/xai/{dataset}/{sid}), not per run, so a second predicted-mask row would overwrite
+# the maps of the `full` run. Neither hypothesis is about XAI, and the maps run
+# after the report, so report text and fidelity are unaffected.
+no_gate:
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:14b
+  gate: false
+  feedback: true
+  xai: {method: seg_grad_cam, target_layer: auto, uncertainty: entropy, save_overlays: false}
+
+# H2: does boundary-aware recomputation help where it matters?
+no_feedback:
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:14b
+  gate: true
+  feedback: false
+  xai: {method: seg_grad_cam, target_layer: auto, uncertainty: entropy, save_overlays: false}
+
+# LLM ablations: is the architecture or the model doing the work?
+small_llm:
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:7b
+  gate: true
+  feedback: true
+
+# The strongest model that fits one A100.
+strong_llm:
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: gpt-oss:120b
+  gate: true
+  feedback: true
+
+# template baseline with no LLM
+# A template cannot hallucinate, so it scores ~1.0 on factual consistency by design. The gap
+# between this and `full` is what the LLM adds.
+template:
+  retriever: none
+  embedder: medcpt
+  provider: none
+  llm: none
+  gate: true
+  feedback: false
+
+# the paper, expert masks: RQ1-RQ3 per model
+# Expert masks isolate the reasoning from segmentation, so feedback is off (an expert mask
+# cannot be re-measured). `gt_rag` above is this condition's qwen2.5:14b row and
+# `vertical_slice` its template floor. Model tags are ollama's (pulled by
+# scripts/hpc/pull_models.sbatch); the size list is fixed after the A100 runtime test.
+
+gt_no_rag:
+  backend: groundtruth
+  retriever: none
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:14b
+  gate: true
+  feedback: false
+
+gt_rag_qwen7b:
+  backend: groundtruth
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:7b
+  gate: true
+  feedback: false
+
+gt_no_rag_qwen7b:
+  backend: groundtruth
+  retriever: none
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:7b
+  gate: true
+  feedback: false
+
+gt_rag_qwen72b:
+  backend: groundtruth
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:72b
+  gate: true
+  feedback: false
+
+gt_no_rag_qwen72b:
+  backend: groundtruth
+  retriever: none
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:72b
+  gate: true
+  feedback: false
+
+gt_rag_gptoss120b:
+  backend: groundtruth
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: gpt-oss:120b
+  reasoning: low
+  gate: true
+  feedback: false
+
+gt_no_rag_gptoss120b:
+  backend: groundtruth
+  retriever: none
+  embedder: medcpt
+  provider: ollama
+  llm: gpt-oss:120b
+  reasoning: low
+  gate: true
+  feedback: false
+
+# Current models next to qwen2.5. qwen3:14b is the same-size successor
+# (Apr 2025, Apache-2.0); gemma4:12b is current (Jun 2026, Apache-2.0) and not Qwen-family.
+# Both think unless told not to: `reasoning: none` (-> llm.reasoning_effort, sent to ollama /v1).
+gt_rag_qwen3_14b:
+  backend: groundtruth
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: qwen3:14b
+  reasoning: none
+  gate: true
+  feedback: false
+
+gt_no_rag_qwen3_14b:
+  backend: groundtruth
+  retriever: none
+  embedder: medcpt
+  provider: ollama
+  llm: qwen3:14b
+  reasoning: none
+  gate: true
+  feedback: false
+
+gt_rag_gemma4_12b:
+  backend: groundtruth
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: gemma4:12b
+  reasoning: none
+  gate: true
+  feedback: false
+
+gt_no_rag_gemma4_12b:
+  backend: groundtruth
+  retriever: none
+  embedder: medcpt
+  provider: ollama
+  llm: gemma4:12b
+  reasoning: none
+  gate: true
+  feedback: false
+
+# RQ4: the gate on a controlled corruption benchmark (`cmr corrupt`)
+# Expert masks, corrupted after "segmentation" and before quantification; no LLM, because the
+# question is whether a report is ever written. Severities are physical units (cmr/corrupt.py),
+# and they are part of this row's config_id, so a changed benchmark gets a new directory.
+corruption:
+  backend: groundtruth
+  retriever: none
+  embedder: medcpt
+  provider: none
+  llm: none
+  gate: true
+  feedback: false
+  corruptions:
+    slice_drop: [1, 2, 3]     # consecutive mid-ventricular slices erased
+    island: [5, 10, 15]       # radius (mm) of a detached LV disc on the mid slice
+    fragment: [2, 3, 4]       # radial cuts through the myocardium, mid-ventricular third
+    erode: [1, 2]             # px the LV endocardial border moves inward  (expected to pass)
+    dilate: [1, 2]            # px it moves outward                        (expected to pass)
+
+# the thin vertical slice
+# Ground-truth masks + template report + no retrieval. Exercises the orchestration end to end;
+# it involves no trained components.
+vertical_slice:
+  backend: groundtruth
+  retriever: none
+  embedder: medcpt
+  provider: none
+  llm: none
+  gate: true
+  feedback: false
+
+# Agent 3 run: GT masks + full RAG + local LLM
+# Isolates the reasoning stack from segmentation, for developing and evaluating Agents 3/4
+# without re-segmenting 830 subjects.
+gt_rag:
+  backend: groundtruth
+  retriever: hybrid
+  embedder: medcpt
+  provider: ollama
+  llm: qwen2.5:14b
+  gate: true
+  feedback: false

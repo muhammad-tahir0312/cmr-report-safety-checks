@@ -1,0 +1,40 @@
+[project]
+name = "cmr"
+version = "1.0.0"
+description = "Automatic safety checks for language model reports of cardiac MRI measurements"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy", "pandas", "scipy", "pyarrow", "pyyaml", "pydantic>=2", "tqdm", "requests",
+    "nibabel", "SimpleITK",
+    "torch", "monai", "scikit-learn",
+    "transformers", "faiss-cpu", "rank-bm25", "pypdf",
+    "openai",
+    "langgraph>=1.2",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+# corpus v3 only (cmr/corpus.py styles my_cpg_mupdf, none_mupdf): page positions and merged table
+# cells that pypdf's text stream loses. Imported lazily; the frozen corpus and corpus v2 never need it.
+mupdf = ["pymupdf"]
+
+[project.scripts]
+cmr = "cmr.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cmr*", "baselines*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+
+[tool.pytest.ini_options]
+markers = ["slow: runs over the full 855-subject dataset"]
+testpaths = ["tests"]
+pythonpath = [".", "analysis/tools"]

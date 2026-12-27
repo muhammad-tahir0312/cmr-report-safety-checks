@@ -1,0 +1,152 @@
+# HPC cluster (CUDA). Same pipeline, different machine.
+#
+#   module load python/3.11 cuda
+#   source /path/to/cmr/.venv/bin/activate
+#   cmr --config-file configs/hpc.yaml run --config full
+#
+# Only the things that actually differ from configs/default.yaml are here; the
+# rest is inherited by using this file as a full replacement, so keep it in sync
+# if you change a threshold in default.yaml.
+
+paths:
+  # Set CMR_DATA_ROOT in your SLURM script instead of editing this, if you prefer.
+  # $USER (any $VAR) is expanded by config.py
+  data_root: "/scr/user/$USER/cardio_dataset"
+  acdc: "{data_root}/ACDC"
+  mnms: "{data_root}/MnMs"
+  mnms2: "{data_root}/MnM2"
+  # Beside the code (/scr/user/$USER/cmr).
+  artifacts: "/scr/user/$USER/cmr/artifacts"
+  guidelines: "{data_root}/cmr/guidelines"
+
+compute:
+  device: "cuda"
+  num_workers: 8
+  seeds: [0, 1, 2]
+
+segmentation:
+  backend: "cinema"
+  cinema_repo: "mathpluscode/CineMA"
+  checkpoint: "acdc_sax"
+  ensemble: true
+  tta: false
+  crop: "two_pass"        # see configs/default.yaml
+  crop_centre: "ring"     # see configs/default.yaml
+  crop_from: "ed"
+  patch_size: [256, 256]
+  batch_size: 16          # 16 GB unified memory on the Mac -> 4; a real GPU -> 16+
+
+quantification:
+  myocardial_density_g_per_ml: 1.05   # SCMR post-processing 2020 / reporting 2022
+  # ESC 2021 & AHA/ACC/HFSA 2022 LVEF categories, closed downward so 40.0 and 50.0 are defined.
+  # They describe the ventricle; an HF type (HFrEF/HFmrEF/HFpEF) also needs symptoms and signs.
+  lvef_categories:
+    reduced_max: 40.0     # LVEF <= 40      -> reduced
+    preserved_min: 50.0   # LVEF >= 50      -> preserved;  40 < LVEF < 50 -> mildly reduced
+  severe_lvef_max: 30.0   # "severe cardiac dysfunction: LVEF <= 30%" (ESC 2021 advanced HF; AHA 2022)
+  hcm_wall_mm: 15.0       # ESC 2023 cardiomyopathies: LV wall >= 15 mm in any segment
+  # A value this close to a cut-point triggers decision-boundary-aware recomputation.
+  boundary_margin_pct: 2.0
+  # Adult normal limits [lower, upper], SCMR 2025 update (Kawel-Boehm et al., JCMR 2025;27:101853,
+  # CC BY), bSSFP, papillary muscles/trabeculations in the blood pool as in all three datasets'
+  # expert masks: Table 3 (LV), Table 9 (RV). Wall thickness uses only hcm_wall_mm (quantify.py).
+  reference:
+    M: {edv_ml: [81, 204], edv_ml_m2: [49, 102], lv_mass_g: [60, 150], lv_mass_g_m2: [39, 72],
+        rv_edv_ml: [74, 231], rv_edv_ml_m2: [47, 116], rv_ef_pct: [44, 72]}
+    F: {edv_ml: [68, 158], edv_ml_m2: [46, 90], lv_mass_g: [47, 101], lv_mass_g_m2: [33, 56],
+        rv_edv_ml: [59, 172], rv_edv_ml_m2: [44, 99], rv_ef_pct: [47, 75]}
+  gate:
+    lvef_min: 5.0
+    lvef_max: 90.0
+    rvef_min: 5.0
+    rvef_max: 90.0
+    # Calibrated on the expert masks of all 830 studies (cmr/quantify.py::gate):
+    #   specks below min_component_px are annotation noise, not anatomy
+    #   per slice: LV is one piece in every expert mask; RV and Myo may split in two
+    #   (basal outflow tract)
+    min_component_px: 10
+    max_components_per_slice: {LV: 1, Myo: 2, RV: 2}
+    max_stray_fraction: 0.15        # 3-D: fraction of a structure not in its largest blob
+    require_esv_lt_edv: true        # LV and RV
+
+retrieval:
+  mode: "hybrid"
+  embedder: "medcpt"
+  models:
+    medcpt: "ncbi/MedCPT-Query-Encoder"
+    medcpt_doc: "ncbi/MedCPT-Article-Encoder"
+    biobert: "dmis-lab/biobert-base-cased-v1.2"
+  top_k: 6                          # passages in the prompt (ALCE: ~5 is near the best)
+  per_query: 2                      # build_queries asks one question per finding; 2 answers each
+  fetch_k: 15                       # candidates per query that the reranker sees
+  reranker: "ncbi/MedCPT-Cross-Encoder"   # null = fused order only (MedCite 2025: rerank helps)
+  chunk_tokens: 350
+  chunk_overlap: 50
+  fusion: "rrf"
+  rrf_k: 60
+
+llm:
+  # There is no shared ollama service on the cluster: the job must start one on its own node,
+  # before `cmr run`, with the weights pulled to /scr/user/$USER beforehand:
+  #     OLLAMA_MODELS=/scr/user/$USER/ollama/models ollama serve
+  # `cmr doctor` then reports whether it is reachable.
+  #
+  # Why not provider: local (no daemon)? Every LLM row of experiments.yaml pins provider:
+  # ollama and its model, so the value set here never reaches a grid run, and that pin keeps HPC
+  # results comparable with the Mac's. To run in-process instead, set both
+  # CMR_LLM_PROVIDER=local and CMR_LLM_MODEL=Qwen/Qwen2.5-14B-Instruct (env overrides apply
+  # after the grid row). It is a different inference stack, so it gets a different config_id.
+  # (`local` alone would load the 1.5B.)
+  provider: "ollama"
+  model: "qwen2.5:14b"
+  temperature: 0.0
+  max_tokens: 1500
+  timeout_s: 180
+  retries: 3
+  enforce_invariants: true
+  max_repairs: 2
+  allow_remote_llm: true
+  providers:
+    # In-process transformers, no server or daemon: works inside a SLURM job, and when
+    # macOS's Metal compiler service fails and takes ollama's llama-server down with it.
+    local:
+      model: "Qwen/Qwen2.5-1.5B-Instruct"
+      device: null            # null -> compute.device (cuda on HPC, mps on the Mac)
+    ollama:
+      base_url: "http://localhost:11434/v1"
+      api_key: "ollama"
+    gemini:
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+      api_key_env: "GEMINI_API_KEY"
+      model: "gemini-2.5-flash"
+    groq:
+      base_url: "https://api.groq.com/openai/v1"
+      api_key_env: "GROQ_API_KEY"
+      model: "llama-3.3-70b-versatile"
+    openrouter:
+      base_url: "https://openrouter.ai/api/v1"
+      api_key_env: "OPENROUTER_API_KEY"
+      model: "meta-llama/llama-3.3-70b-instruct:free"
+
+xai:
+  method: "seg_grad_cam"
+  target_layer: "auto"
+  uncertainty: "entropy"
+  save_overlays: true
+
+orchestration:
+  gate: true
+  feedback: true
+  max_iterations: 2
+  refuse_on_gate_failure: true
+  trace: true
+
+evaluation:
+  bootstrap_n: 10000
+  ci: 0.95
+  stratify_by: ["vendor", "centre", "pathology"]
+  boundary_band: [35.0, 55.0]
+  judge_model: "llama3.1:8b"        # cmr/attribution.py; see configs/default.yaml
+
+logging:
+  level: "INFO"

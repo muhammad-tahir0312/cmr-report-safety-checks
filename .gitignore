@@ -1,0 +1,14 @@
+.venv/
+artifacts/
+guidelines/*.pdf
+guidelines/*.xml
+analysis/figures/
+analysis/generated/**/*.tex
+analysis/generated/*.tex
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.env
+.DS_Store

@@ -1,0 +1,16 @@
+{
+  "gt_rag": 10.1,
+  "gt_no_rag": 3.1,
+  "full": 6.9,
+  "no_rag": 2.3,
+  "gt_rag_qwen7b": 35.3,
+  "gt_no_rag_qwen7b": 8.0,
+  "gt_rag_qwen72b": 2.6,
+  "gt_no_rag_qwen72b": 1.0,
+  "gt_rag_gptoss120b": 7.3,
+  "gt_no_rag_gptoss120b": 1.8,
+  "gt_rag_qwen3_14b": 4.2,
+  "gt_no_rag_qwen3_14b": 1.0,
+  "gt_rag_gemma4_12b": 1.2,
+  "gt_no_rag_gemma4_12b": 0.0
+}
